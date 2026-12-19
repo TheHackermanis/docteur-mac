@@ -1,0 +1,64 @@
+name: DocteurMac
+options:
+  bundleIdPrefix: com.docteurmac
+  deploymentTarget:
+    macOS: "15.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    COMBINE_HIDPI_IMAGES: YES
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGNING_ALLOWED: YES
+    ENABLE_HARDENED_RUNTIME: NO
+targets:
+  DocteurMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+        excludes:
+          - Resources/Info.plist
+          - Resources/DocteurMac.entitlements
+    resources:
+      - path: Sources/Resources/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: "Docteur Mac"
+        PRODUCT_BUNDLE_IDENTIFIER: com.docteurmac.app
+        INFOPLIST_FILE: Sources/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Sources/Resources/DocteurMac.entitlements
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+    entitlements:
+      path: Sources/Resources/DocteurMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: false
+  DocteurMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: DocteurMac
+    settings:
+      base:
+        PRODUCT_NAME: DocteurMacTests
+        PRODUCT_BUNDLE_IDENTIFIER: com.docteurmac.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Docteur Mac.app/Contents/MacOS/Docteur Mac"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  DocteurMac:
+    build:
+      targets:
+        DocteurMac: all
+        DocteurMacTests: [test]
+    test:
+      targets:
+        - DocteurMacTests

@@ -1,0 +1,7 @@
+.build/
+DerivedData/
+Docteur Mac.app/
+DocteurMac.xcodeproj/
+.DS_Store
+*.xcuserstate
+xcuserdata/
