@@ -110,6 +110,7 @@ struct MenuBarPopoverView: View {
                     )
                     Spacer()
                     Button("Analyse rapide") {
+                        appState.antivirusTab = .scan
                         appState.selectedSection = .antivirus
                         appState.antivirus.startScan(mode: .quick)
                         openMainWindow()
@@ -140,6 +141,11 @@ struct MenuBarPopoverView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer()
+                        Button("Quitter") {
+                            _ = ProcessMonitor.quitApp(bundleIdentifier: topApp.bundleIdentifier, pid: topApp.primaryPID)
+                            Task { await appState.systemAnalyst.refreshNow() }
+                        }
+                        .controlSize(.mini)
                         Button("Ouvrir") {
                             appState.selectedSection = .system
                             openMainWindow()

@@ -72,11 +72,16 @@ struct AppManagerView: View {
             } else {
                 Table(filtered) {
                     TableColumn("Application") { app in
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(app.name).font(.callout.weight(.medium))
-                            Text(app.bundleIdentifier ?? app.appURL.path)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            Image(nsImage: AppIconCache.shared.icon(forExecutablePath: app.appURL.path))
+                                .resizable()
+                                .frame(width: 24, height: 24)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(app.name).font(.callout.weight(.medium))
+                                Text(app.bundleIdentifier ?? app.appURL.path)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     TableColumn("Version") { app in

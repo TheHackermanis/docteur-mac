@@ -6,6 +6,7 @@ import SwiftUI
 @Observable
 final class AppState {
     var selectedSection: NavigationSection = .dashboard
+    var antivirusTab: AntivirusSubTab = .scan
     var isInspectorPresented = false
     var selectedThreatForInspector: ThreatDetection?
     var selectedProcessForInspector: ProcessEntry?
@@ -195,6 +196,38 @@ final class AppState {
                 try SMAppService.mainApp.unregister()
             }
         } catch {}
+    }
+
+    func generateDiagnosticReport() -> String {
+        var lines: [String] = []
+        lines.append("# Bilan Docteur Mac")
+        lines.append("Date : \(Formatting.shortDate(Date()))")
+        lines.append("Score de santé : \(healthScore) / 100")
+        lines.append("Machine : \(systemAnalyst.cpu.brandString) · \(Formatting.memoryBytes(systemAnalyst.memory.totalBytes)) RAM · En ligne depuis \(Formatting.uptime(seconds: systemAnalyst.cpu.uptimeSeconds))")
+        lines.append("")
+        lines.append("## Antivirus & Sécurité")
+        lines.append("- Bouclier temps réel : \(realtimeShield.isActive ? "Actif" : "Désactivé")")
+        lines.append("- Signatures Apple XProtect : v\(antivirus.xprotectVersion) (\(antivirus.xprotectRuleCount) règles + \(antivirus.customRuleCount) règles Docteur Mac)")
+        lines.append("- Menaces actives : \(antivirus.detections.count)")
+        for d in antivirus.detections {
+            lines.append("  - [\(d.severity.label)] \(d.threatName) — \(d.fileURL.path) (SHA-256: \(d.sha256))")
+        }
+        for p in securityPosture.items {
+            lines.append("- \(p.title) : \(p.statusText)")
+        }
+        lines.append("")
+        lines.append("## Système & Batterie")
+        lines.append("- Verdict : \(systemAnalyst.verdict.headline) — \(systemAnalyst.verdict.explanation)")
+        lines.append("- CPU : \(Formatting.percent(systemAnalyst.cpu.totalUsagePercent)) (Load \(String(format: "%.2f", systemAnalyst.cpu.loadAverage1m)))")
+        lines.append("- RAM : \(Formatting.memoryBytes(systemAnalyst.memory.usedBytes)) / \(Formatting.memoryBytes(systemAnalyst.memory.totalBytes)) (Swap \(Formatting.memoryBytes(systemAnalyst.memory.swapUsedBytes)))")
+        if systemAnalyst.battery.isPresent {
+            lines.append("- Batterie : \(systemAnalyst.battery.chargePercent)% · Santé \(Formatting.percent(systemAnalyst.battery.healthPercent)) · \(systemAnalyst.battery.cycleCount) cycles · \(Formatting.watts(systemAnalyst.battery.powerWatts))")
+        }
+        lines.append("")
+        lines.append("## Stockage")
+        lines.append("- Disponible : \(Formatting.bytes(junkCleaner.diskSummary.availableBytes)) / \(Formatting.bytes(junkCleaner.diskSummary.totalBytes))")
+        lines.append("- Fichiers inutiles repérés : \(Formatting.bytes(junkCleaner.totalJunkBytes))")
+        return lines.joined(separator: "\n")
     }
 
     private func saveSet<T: Codable>(_ set: Set<T>, forKey key: String) {

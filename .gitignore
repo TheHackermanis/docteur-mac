@@ -1,5 +1,6 @@
 .build/
 DerivedData/
+dist/
 Docteur Mac.app/
 DocteurMac.xcodeproj/
 .DS_Store

@@ -163,4 +163,5 @@ struct BottleneckVerdict: Sendable {
     let explanation: String
     let primaryCulpritName: String?
     let primaryCulpritPID: Int32?
+    let primaryCulpritBundleID: String?
 }

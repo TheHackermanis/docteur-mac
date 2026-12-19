@@ -11,7 +11,16 @@ struct SystemAnalystView: View {
         var id: String { rawValue }
     }
 
+    enum ProcessSortKey: String, CaseIterable, Identifiable {
+        case impact = "Impact"
+        case cpu = "CPU"
+        case memory = "Mémoire"
+        case name = "Nom"
+        var id: String { rawValue }
+    }
+
     @State private var viewMode: ProcessViewMode = .byApp
+    @State private var sortKey: ProcessSortKey = .impact
     @State private var searchText = ""
     @State private var processToForceQuit: (name: String, pid: Int32)?
 
@@ -66,7 +75,7 @@ struct SystemAnalystView: View {
             Spacer()
             if let culpritPID = verdict.primaryCulpritPID, let culpritName = verdict.primaryCulpritName {
                 Button("Quitter \(culpritName)") {
-                    _ = ProcessMonitor.quitApp(bundleIdentifier: nil, pid: culpritPID)
+                    _ = ProcessMonitor.quitApp(bundleIdentifier: verdict.primaryCulpritBundleID, pid: culpritPID)
                     Task { await appState.systemAnalyst.refreshNow() }
                 }
                 .controlSize(.small)
@@ -144,6 +153,7 @@ struct SystemAnalystView: View {
 
                 HStack(spacing: 14) {
                     Text("Apps \(Formatting.memoryBytes(mem.appBytes))")
+                    Text("Résidente \(Formatting.memoryBytes(mem.wiredBytes))")
                     Text("Compressée \(Formatting.memoryBytes(mem.compressedBytes))")
                     Spacer()
                     Text("Swap \(Formatting.memoryBytes(mem.swapUsedBytes))")
@@ -151,6 +161,8 @@ struct SystemAnalystView: View {
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+
+                memoryCompositionBar(mem)
             }
             .frame(maxWidth: .infinity)
         }
@@ -222,10 +234,22 @@ struct SystemAnalystView: View {
 
             Spacer()
 
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: 6) {
                 Text("État thermique")
                     .font(.headline)
                 StatusDotText(text: thermalLabel, severity: thermalSeverity)
+                if batt.isPresent && appState.systemAnalyst.batteryWattsHistory.count > 2 {
+                    Chart(appState.systemAnalyst.batteryWattsHistory) { point in
+                        LineMark(
+                            x: .value("Temps", point.timestamp),
+                            y: .value("Watts", point.value)
+                        )
+                        .foregroundStyle(DoctorPalette.amber)
+                    }
+                    .chartXAxis(.hidden)
+                    .chartYAxis(.hidden)
+                    .frame(width: 140, height: 34)
+                }
             }
         }
     }
@@ -238,20 +262,29 @@ struct SystemAnalystView: View {
                     subtitle: "Identifiez ce qui consomme le processeur, la RAM ou l'autonomie."
                 )
                 Spacer()
+                Picker("Tri", selection: $sortKey) {
+                    ForEach(ProcessSortKey.allCases) { key in
+                        Text(key.rawValue).tag(key)
+                    }
+                }
+                .frame(width: 140)
                 Picker("Affichage", selection: $viewMode) {
                     ForEach(ProcessViewMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 280)
+                .frame(width: 260)
             }
 
             if viewMode == .byApp {
                 let filtered = filteredAppGroups
                 VStack(spacing: 0) {
-                    ForEach(filtered.prefix(30)) { group in
-                        HStack(spacing: 12) {
+                    ForEach(filtered.prefix(35)) { group in
+                        HStack(spacing: 10) {
+                            Image(nsImage: AppIconCache.shared.icon(forExecutablePath: group.executablePath))
+                                .resizable()
+                                .frame(width: 22, height: 22)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(group.displayName)
                                     .font(.body.weight(.medium))
@@ -302,7 +335,10 @@ struct SystemAnalystView: View {
                 let filtered = filteredProcesses
                 VStack(spacing: 0) {
                     ForEach(filtered.prefix(60)) { proc in
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
+                            Image(nsImage: AppIconCache.shared.icon(forExecutablePath: proc.executablePath))
+                                .resizable()
+                                .frame(width: 18, height: 18)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(proc.name)
                                     .font(.callout.weight(.medium))
@@ -340,17 +376,58 @@ struct SystemAnalystView: View {
     }
 
     private var filteredAppGroups: [AppGroupEntry] {
-        guard !searchText.isEmpty else { return appState.systemAnalyst.appGroups }
-        let q = searchText.lowercased()
-        return appState.systemAnalyst.appGroups.filter { $0.displayName.lowercased().contains(q) }
+        let base: [AppGroupEntry]
+        if searchText.isEmpty {
+            base = appState.systemAnalyst.appGroups
+        } else {
+            let q = searchText.lowercased()
+            base = appState.systemAnalyst.appGroups.filter { $0.displayName.lowercased().contains(q) }
+        }
+        switch sortKey {
+        case .impact: return base.sorted { $0.energyImpactScore > $1.energyImpactScore }
+        case .cpu: return base.sorted { $0.totalCPUPercent > $1.totalCPUPercent }
+        case .memory: return base.sorted { $0.totalMemoryBytes > $1.totalMemoryBytes }
+        case .name: return base.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+        }
     }
 
     private var filteredProcesses: [ProcessEntry] {
-        guard !searchText.isEmpty else { return appState.systemAnalyst.processes }
-        let q = searchText.lowercased()
-        return appState.systemAnalyst.processes.filter {
-            $0.name.lowercased().contains(q) || $0.executablePath.lowercased().contains(q)
+        let base: [ProcessEntry]
+        if searchText.isEmpty {
+            base = appState.systemAnalyst.processes
+        } else {
+            let q = searchText.lowercased()
+            base = appState.systemAnalyst.processes.filter {
+                $0.name.lowercased().contains(q) || $0.executablePath.lowercased().contains(q)
+            }
         }
+        switch sortKey {
+        case .impact: return base.sorted { $0.energyImpactScore > $1.energyImpactScore }
+        case .cpu: return base.sorted { $0.cpuPercent > $1.cpuPercent }
+        case .memory: return base.sorted { $0.memoryBytes > $1.memoryBytes }
+        case .name: return base.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    private func memoryCompositionBar(_ mem: MemorySample) -> some View {
+        let total = max(1.0, Double(mem.totalBytes))
+        let appFrac = Double(mem.appBytes) / total
+        let wiredFrac = Double(mem.wiredBytes) / total
+        let compFrac = Double(mem.compressedBytes) / total
+        let cacheFrac = Double(mem.cachedBytes) / total
+
+        return GeometryReader { geo in
+            HStack(spacing: 1) {
+                Rectangle().fill(DoctorPalette.cobalt).frame(width: max(0, geo.size.width * appFrac))
+                Rectangle().fill(DoctorPalette.amber).frame(width: max(0, geo.size.width * wiredFrac))
+                Rectangle().fill(DoctorPalette.crimson.opacity(0.75)).frame(width: max(0, geo.size.width * compFrac))
+                Rectangle().fill(DoctorPalette.healthy.opacity(0.65)).frame(width: max(0, geo.size.width * cacheFrac))
+                Spacer(minLength: 0)
+            }
+            .background(Color.primary.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 2.5))
+        }
+        .frame(height: 5)
     }
 
     private var thermalLabel: String {

@@ -35,6 +35,9 @@ struct CleanerView: View {
                 .labelsHidden()
             }
         }
+        .task {
+            await appState.junkCleaner.loadDiskBreakdownIfNeeded()
+        }
     }
 
     private var diskHeaderStrip: some View {

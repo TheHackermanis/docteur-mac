@@ -1,6 +1,12 @@
 # Docteur Mac
 
-Application native macOS (Swift 6 / SwiftUI + AppKit) conçue pour diagnostiquer, sécuriser, analyser et nettoyer votre Mac.
+Application native macOS (Swift 6 / SwiftUI + AppKit, binaire universel Apple Silicon & Intel) conçue pour diagnostiquer, sécuriser, analyser et nettoyer votre Mac.
+
+## Téléchargement
+
+Téléchargez la dernière version prête à l'emploi depuis la page [GitHub Releases](https://github.com/TheHackermanis/docteur-mac/releases/latest) (`Docteur-Mac-1.1.0.dmg` ou `.zip`).
+
+> L'application étant signée ad-hoc en local (sans certificat Apple Developer payant), au premier lancement faites **Clic droit → Ouvrir** sur `Docteur Mac.app` ou exécutez `xattr -cr "/Applications/Docteur Mac.app"`.
 
 ## Fonctionnalités
 

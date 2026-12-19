@@ -5,7 +5,34 @@ final class YARAEngineTests: XCTestCase {
     func testSystemXProtectRulesLoad() {
         let engine = YARAEngine(loadSystemXProtect: true)
         XCTAssertGreaterThan(engine.xprotectRuleCount, 400, "Apple XProtect devrait charger plus de 400 règles")
+        XCTAssertGreaterThan(engine.xprotectHashCount, 20, "Les empreintes SHA-256 XProtect doivent être indexées")
         XCTAssertGreaterThan(engine.customRuleCount, 0)
+
+        if let firstHash = engine.xprotectSHA256Index.keys.first {
+            let dummy = Data([0xca, 0xfe, 0xba, 0xbe])
+            let hits = engine.scan(data: dummy, fileKind: .macho, fileSize: 4, sha256: firstHash)
+            XCTAssertFalse(hits.isEmpty, "Le lookup O(1) SHA-256 XProtect doit matcher")
+        }
+    }
+
+    func testNocaseASCIIMatching() {
+        let ruleSrc = """
+        rule Test_Nocase_ASCII {
+            meta:
+                description = "Test.Nocase.ASCII"
+            strings:
+                $s = "AtomicStealer" nocase
+            condition:
+                $s
+        }
+        """
+        let compiled = YARAEngine.parseYARASource(ruleSrc, source: "Unit")
+        let engine = YARAEngine(loadSystemXProtect: false)
+        engine.addCompiledRules(compiled)
+
+        let payload = Data("payload ATOMICSTEALER detected".utf8)
+        let hits = engine.scan(data: payload, fileKind: .other, fileSize: Int64(payload.count))
+        XCTAssertEqual(hits.first?.ruleName, "Test_Nocase_ASCII")
     }
 
     func testEICARDetectionAndCleanFile() {

@@ -1,5 +1,14 @@
 import Foundation
 
+enum AntivirusSubTab: String, CaseIterable, Identifiable, Sendable {
+    case scan = "Analyse"
+    case shield = "Bouclier temps réel"
+    case persistence = "Persistance"
+    case quarantine = "Quarantaine"
+    case posture = "Sécurité macOS"
+    var id: String { rawValue }
+}
+
 enum AntivirusScanMode: String, CaseIterable, Identifiable, Sendable {
     case quick
     case full

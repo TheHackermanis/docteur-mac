@@ -86,10 +86,15 @@ final class YARAEngine: @unchecked Sendable {
 
     private(set) var rules: [CompiledRule] = []
     private(set) var plistRules: [PlistMatchRule] = []
+    private(set) var xprotectSHA256Index: [String: (ruleName: String, description: String)] = [:]
     private(set) var xprotectVersion: String = "—"
 
+    var xprotectHashCount: Int {
+        xprotectSHA256Index.count
+    }
+
     var xprotectRuleCount: Int {
-        rules.filter { $0.source.hasPrefix("XProtect") && !$0.isPrivate }.count + plistRules.count
+        rules.filter { $0.source.hasPrefix("XProtect") && !$0.isPrivate }.count + plistRules.count + xprotectSHA256Index.count
     }
 
     var customRuleCount: Int {
@@ -125,6 +130,15 @@ final class YARAEngine: @unchecked Sendable {
 
         if let content = try? String(contentsOfFile: yaraPath, encoding: .utf8) {
             let parsed = Self.parseYARASource(content, source: "XProtect.yara")
+            for rule in parsed {
+                let hashes = Self.extractSHA256Hashes(from: rule.condition)
+                if !hashes.isEmpty {
+                    let desc = rule.description.isEmpty ? rule.name : rule.description
+                    for h in hashes {
+                        xprotectSHA256Index[h] = (ruleName: rule.name, description: desc)
+                    }
+                }
+            }
             rules.append(contentsOf: parsed)
         }
         if let content = try? String(contentsOfFile: scriptsPath, encoding: .utf8) {
@@ -182,8 +196,40 @@ final class YARAEngine: @unchecked Sendable {
         rules.append(contentsOf: Self.parseYARASource(builtInYara, source: "DocteurMac"))
     }
 
-    func scan(data: Data, fileKind: YARAFileKind, fileSize: Int64) -> [YARAMatchResult] {
+    private final class ScanBuffer {
+        let data: Data
+        private var cachedText: String?
+        private var didDecodeText = false
+
+        init(data: Data) {
+            self.data = data
+        }
+
+        var text: String? {
+            if !didDecodeText {
+                didDecodeText = true
+                cachedText = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+            }
+            return cachedText
+        }
+    }
+
+    func scan(data: Data, fileKind: YARAFileKind, fileSize: Int64, sha256: String? = nil) -> [YARAMatchResult] {
         var hits: [YARAMatchResult] = []
+
+        if let sha256 = sha256?.lowercased(), let hashMatch = xprotectSHA256Index[sha256] {
+            hits.append(
+                YARAMatchResult(
+                    ruleName: hashMatch.ruleName,
+                    description: hashMatch.description,
+                    source: "XProtect.yara",
+                    matchedStrings: ["SHA-256: \(sha256)"]
+                )
+            )
+            return hits
+        }
+
+        let buffer = ScanBuffer(data: data)
         let isMachO = fileKind == .macho
         let isPE = fileKind == .pe
         let isOSA = fileKind == .osaCompiled
@@ -199,7 +245,7 @@ final class YARAEngine: @unchecked Sendable {
             case .osa: if !isOSA { continue }
             }
 
-            if let matched = evaluate(rule: rule, data: data, fileKind: fileKind, fileSize: fileSize) {
+            if let matched = evaluate(rule: rule, buffer: buffer, fileKind: fileKind, fileSize: fileSize) {
                 hits.append(matched)
             }
         }
@@ -232,7 +278,7 @@ final class YARAEngine: @unchecked Sendable {
 
     // MARK: - Evaluation
 
-    private func evaluate(rule: CompiledRule, data: Data, fileKind: YARAFileKind, fileSize: Int64) -> YARAMatchResult? {
+    private func evaluate(rule: CompiledRule, buffer: ScanBuffer, fileKind: YARAFileKind, fileSize: Int64) -> YARAMatchResult? {
         // Quick pre-check for rules without strings (pure header rules)
         var counts: [String: Int] = [:]
         var firstOffsets: [String: Int] = [:]
@@ -243,7 +289,7 @@ final class YARAEngine: @unchecked Sendable {
         let needsCounts = lowerCondition.contains("#")
 
         for s in rule.strings {
-            let matchInfo = matchString(s.pattern, in: data, countAll: needsCounts)
+            let matchInfo = matchString(s.pattern, in: buffer, countAll: needsCounts)
             counts[s.identifier] = matchInfo.count
             if let first = matchInfo.firstOffset {
                 firstOffsets[s.identifier] = first
@@ -252,7 +298,7 @@ final class YARAEngine: @unchecked Sendable {
         }
 
         let context = ConditionContext(
-            data: data,
+            data: buffer.data,
             fileKind: fileKind,
             fileSize: fileSize,
             strings: rule.strings,
@@ -271,7 +317,8 @@ final class YARAEngine: @unchecked Sendable {
         return nil
     }
 
-    private func matchString(_ pattern: StringPattern, in data: Data, countAll: Bool) -> (count: Int, firstOffset: Int?) {
+    private func matchString(_ pattern: StringPattern, in buffer: ScanBuffer, countAll: Bool) -> (count: Int, firstOffset: Int?) {
+        let data = buffer.data
         switch pattern {
         case .literal(let bytes, let wideBytes, let nocase, let fullword):
             guard !bytes.isEmpty else { return (0, nil) }
@@ -281,8 +328,15 @@ final class YARAEngine: @unchecked Sendable {
             let searchVariants: [Data] = [bytes, wideBytes].compactMap { $0 }
             for variant in searchVariants {
                 if nocase {
-                    if let str = String(data: variant, encoding: .utf8),
-                       let hay = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) {
+                    if variant.allSatisfy({ $0 < 0x80 }) {
+                        let res = findASCIICaseInsensitive(needle: variant, in: data, fullword: fullword, countAll: countAll)
+                        if res.count > 0 {
+                            if first == nil { first = res.firstOffset }
+                            total += res.count
+                            if !countAll { return (total, first) }
+                        }
+                    } else if let str = String(data: variant, encoding: .utf8),
+                              let hay = buffer.text {
                         var range = hay.startIndex..<hay.endIndex
                         while let found = hay.range(of: str, options: .caseInsensitive, range: range) {
                             let offset = hay.distance(from: hay.startIndex, to: found.lowerBound)
@@ -340,7 +394,7 @@ final class YARAEngine: @unchecked Sendable {
             }
 
         case .regex(let regex):
-            guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            guard let text = buffer.text else {
                 return (0, nil)
             }
             let range = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -351,6 +405,53 @@ final class YARAEngine: @unchecked Sendable {
                 return (1, firstMatch.range.location)
             }
             return (0, nil)
+        }
+    }
+
+    private func findASCIICaseInsensitive(needle: Data, in haystack: Data, fullword: Bool, countAll: Bool) -> (count: Int, firstOffset: Int?) {
+        let nCount = needle.count
+        let hCount = haystack.count
+        guard nCount > 0 && hCount >= nCount else { return (0, nil) }
+
+        @inline(__always)
+        func toLower(_ b: UInt8) -> UInt8 {
+            (b >= 0x41 && b <= 0x5a) ? (b &+ 32) : b
+        }
+
+        let needleLower = needle.map(toLower)
+        let firstByte = needleLower[0]
+        var total = 0
+        var firstOffset: Int?
+
+        return haystack.withUnsafeBytes { rawHay in
+            guard let ptr = rawHay.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                return (0, nil)
+            }
+            var i = 0
+            let limit = hCount - nCount
+            while i <= limit {
+                if toLower(ptr[i]) == firstByte {
+                    var matched = true
+                    for j in 1..<nCount {
+                        if toLower(ptr[i + j]) != needleLower[j] {
+                            matched = false
+                            break
+                        }
+                    }
+                    if matched {
+                        let range = i..<(i + nCount)
+                        if !fullword || isFullword(in: haystack, range: range) {
+                            if firstOffset == nil { firstOffset = i }
+                            total += 1
+                            if !countAll { return (total, firstOffset) }
+                            i += nCount
+                            continue
+                        }
+                    }
+                }
+                i += 1
+            }
+            return (total, firstOffset)
         }
     }
 
@@ -823,6 +924,16 @@ final class YARAEngine: @unchecked Sendable {
         if remainder.contains("i") || remainder.contains("nocase") { options.insert(.caseInsensitive) }
         if remainder.contains("s") { options.insert(.dotMatchesLineSeparators) }
         return try? NSRegularExpression(pattern: pattern, options: options)
+    }
+
+    private static func extractSHA256Hashes(from condition: String) -> [String] {
+        guard condition.contains("hash.sha256") else { return [] }
+        guard let regex = try? NSRegularExpression(pattern: #""([0-9a-fA-F]{64})""#) else { return [] }
+        let range = NSRange(condition.startIndex..<condition.endIndex, in: condition)
+        return regex.matches(in: condition, range: range).compactMap { match in
+            guard let r = Range(match.range(at: 1), in: condition) else { return nil }
+            return String(condition[r]).lowercased()
+        }
     }
 
     private static func inferRequiredKind(from condition: String) -> RequiredKind {

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct DashboardView: View {
@@ -53,22 +54,29 @@ struct DashboardView: View {
 
             Spacer(minLength: 16)
 
-            Button {
-                Task { await appState.runFullCheckup() }
-            } label: {
-                if appState.isRunningFullCheckup || appState.antivirus.isScanning {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Analyse en cours…")
-                    }
-                } else {
-                    Label("Lancer un bilan complet", systemImage: "stethoscope")
+            HStack(spacing: 10) {
+                Button("Exporter…", systemImage: "square.and.arrow.up") {
+                    exportReport()
                 }
+                .controlSize(.large)
+
+                Button {
+                    Task { await appState.runFullCheckup() }
+                } label: {
+                    if appState.isRunningFullCheckup || appState.antivirus.isScanning {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Analyse en cours…")
+                        }
+                    } else {
+                        Label("Lancer un bilan complet", systemImage: "stethoscope")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(appState.isRunningFullCheckup)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(appState.isRunningFullCheckup)
         }
     }
 
@@ -295,6 +303,7 @@ struct DashboardView: View {
                 detail: item.remediation ?? item.explanation,
                 actionTitle: "Voir Sécurité",
                 action: {
+                    appState.antivirusTab = .posture
                     appState.selectedSection = .antivirus
                 }
             ))
@@ -312,5 +321,15 @@ struct DashboardView: View {
         }
 
         return list
+    }
+
+    private func exportReport() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Bilan-Docteur-Mac.md"
+        panel.allowedContentTypes = [.plainText]
+        if panel.runModal() == .OK, let url = panel.url {
+            let report = appState.generateDiagnosticReport()
+            try? report.write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 }

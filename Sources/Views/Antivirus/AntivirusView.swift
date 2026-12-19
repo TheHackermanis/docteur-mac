@@ -5,29 +5,21 @@ import UniformTypeIdentifiers
 struct AntivirusView: View {
     @Environment(AppState.self) private var appState
 
-    enum SubTab: String, CaseIterable, Identifiable {
-        case scan = "Analyse"
-        case shield = "Bouclier temps réel"
-        case persistence = "Persistance"
-        case quarantine = "Quarantaine"
-        case posture = "Sécurité macOS"
-        var id: String { rawValue }
-    }
-
-    @State private var selectedTab: SubTab = .scan
+    @State private var selectedMode: AntivirusScanMode = .quick
     @State private var selectedDetectionID: ThreatDetection.ID?
     @State private var isDropTargeted = false
-    @State private var persistenceFilter: Severity? = nil
+    @State private var showOnlyPersistenceAlerts = false
     @State private var errorMessage: String?
 
     var body: some View {
+        @Bindable var state = appState
         VStack(spacing: 0) {
             tabContent
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Picker("Section Antivirus", selection: $selectedTab) {
-                    ForEach(SubTab.allCases) { tab in
+                Picker("Section Antivirus", selection: $state.antivirusTab) {
+                    ForEach(AntivirusSubTab.allCases) { tab in
                         Text(tab.rawValue).tag(tab)
                     }
                 }
@@ -47,7 +39,7 @@ struct AntivirusView: View {
 
     @ViewBuilder
     private var tabContent: some View {
-        switch selectedTab {
+        switch appState.antivirusTab {
         case .scan: scanView
         case .shield: shieldView
         case .persistence: persistenceView
@@ -76,39 +68,36 @@ struct AntivirusView: View {
                     .help("Crée un fichier test EICAR inoffensif dans /tmp et lance la détection.")
                 }
 
-                // Scan Mode Bar
-                HStack(spacing: 12) {
-                    ForEach(AntivirusScanMode.allCases) { mode in
+                // Native Scan Control Bar (zero boxed-card grid)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 12) {
+                        Picker("Mode d'analyse", selection: $selectedMode) {
+                            ForEach(AntivirusScanMode.allCases) { mode in
+                                Label(mode.title, systemImage: mode.systemImage).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+
                         Button {
-                            if mode == .custom {
+                            if selectedMode == .custom {
                                 pickCustomFolderAndScan()
                             } else {
-                                appState.antivirus.startScan(mode: mode)
+                                appState.antivirus.startScan(mode: selectedMode)
                             }
                         } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Label(mode.title, systemImage: mode.systemImage)
-                                    .font(.headline)
-                                Text(mode.subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color(nsColor: .controlBackgroundColor))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                            Label(
+                                selectedMode == .custom ? "Choisir et analyser…" : "Lancer l'analyse",
+                                systemImage: selectedMode.systemImage
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderedProminent)
                         .disabled(appState.antivirus.isScanning)
                     }
+
+                    Text(selectedMode.subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
 
                 // Drag & Drop Zone
@@ -350,13 +339,19 @@ struct AntivirusView: View {
     // MARK: - 3. Persistance
 
     private var persistenceView: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let displayedEntries = showOnlyPersistenceAlerts
+            ? appState.antivirus.persistenceEntries.filter { $0.riskSeverity >= .warning }
+            : appState.antivirus.persistenceEntries
+
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 SectionHeaderView(
                     title: "Audit de persistance macOS",
-                    subtitle: "LaunchAgents, LaunchDaemons, profils shell, /etc/hosts et extensions navigateurs."
+                    subtitle: "LaunchAgents, LaunchDaemons, tâches cron, profils shell, /etc/hosts et extensions."
                 )
                 Spacer()
+                Toggle("Alertes uniquement", isOn: $showOnlyPersistenceAlerts)
+                    .toggleStyle(.checkbox)
                 Button("Actualiser") {
                     Task { await appState.antivirus.refreshPersistenceOnly() }
                 }
@@ -376,7 +371,7 @@ struct AntivirusView: View {
                     await appState.antivirus.refreshPersistenceOnly()
                 }
             } else {
-                Table(appState.antivirus.persistenceEntries) {
+                Table(displayedEntries) {
                     TableColumn("État") { entry in
                         StatusDotText(text: entry.riskSeverity.label, severity: entry.riskSeverity)
                     }

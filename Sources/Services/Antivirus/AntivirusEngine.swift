@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 @MainActor
@@ -82,9 +83,16 @@ final class AntivirusEngine {
             }
 
             let roots = self.targetRoots(for: mode, customTargets: customTargets)
-            self.currentFilePath = "Énumération des fichiers..."
+            self.currentFilePath = "Énumération des fichiers et processus actifs..."
+            let runningExecutableURLs = (mode == .quick || mode == .full) ? Self.collectRunningExecutableURLs() : []
             let files = await Task.detached(priority: .userInitiated) {
-                Self.enumerateFiles(in: roots, maxDepth: mode == .full ? 9 : 6)
+                var list = Self.enumerateFiles(in: roots, maxDepth: mode == .full ? 9 : 6)
+                var seen = Set(list.map(\.path))
+                for url in runningExecutableURLs where !seen.contains(url.path) {
+                    seen.insert(url.path)
+                    list.append(url)
+                }
+                return list
             }.value
 
             if Task.isCancelled {
@@ -246,6 +254,17 @@ final class AntivirusEngine {
         }
     }
 
+    private nonisolated static func collectRunningExecutableURLs() -> [URL] {
+        var urls: [URL] = []
+        for app in NSWorkspace.shared.runningApplications {
+            guard let execURL = app.executableURL else { continue }
+            let path = execURL.path
+            if path.hasPrefix("/System/") || path.contains("Docteur Mac.app") { continue }
+            urls.append(execURL)
+        }
+        return urls
+    }
+
     private nonisolated static func enumerateFiles(in roots: [URL], maxDepth: Int) -> [URL] {
         let fm = FileManager.default
         var collected: [URL] = []
@@ -328,7 +347,12 @@ final class AntivirusEngine {
         }
         try? handle.close()
 
-        let sha256 = Formatting.sha256Hex(of: data)
+        let sha256: String
+        if fileSize <= Int64(readLimit) {
+            sha256 = Formatting.sha256Hex(of: data)
+        } else {
+            sha256 = Formatting.sha256Hex(ofFileAt: url) ?? Formatting.sha256Hex(of: data)
+        }
         if exclusions.contains(where: { $0.sha256 == sha256 }) {
             return nil
         }
@@ -355,8 +379,8 @@ final class AntivirusEngine {
             )
         }
 
-        // 2. Native YARA + Apple XProtect Rules
-        let yaraHits = yaraEngine.scan(data: data, fileKind: fileKind, fileSize: fileSize)
+        // 2. Native YARA + Apple XProtect Rules (including O(1) SHA-256 index)
+        let yaraHits = yaraEngine.scan(data: data, fileKind: fileKind, fileSize: fileSize, sha256: sha256)
         if let first = yaraHits.first {
             let sig = isMachO ? CodeSignatureVerifier.verify(url: url) : .notApplicable
             return ThreatDetection(
@@ -377,6 +401,7 @@ final class AntivirusEngine {
         // 3. Tampered or unsigned quarantined executable in risky folders
         if isMachO {
             let sig = CodeSignatureVerifier.verify(url: url)
+            let isQuarantined = CodeSignatureVerifier.hasQuarantineAttribute(url: url)
             if case .invalidOrTampered = sig {
                 return ThreatDetection(
                     fileURL: url,
@@ -388,8 +413,24 @@ final class AntivirusEngine {
                     fileSize: fileSize,
                     matchedIndicators: [sig.label],
                     signatureStatus: sig,
-                    isQuarantinedAttribute: CodeSignatureVerifier.hasQuarantineAttribute(url: url),
+                    isQuarantinedAttribute: isQuarantined,
                     explanation: "Ce binaire a été modifié après sa signature cryptographique."
+                )
+            }
+            if sig == .unsigned && isQuarantined &&
+                (path.contains("/Downloads/") || path.contains("/Desktop/") || path.hasPrefix("/tmp/") || path.hasPrefix("/private/tmp/")) {
+                return ThreatDetection(
+                    fileURL: url,
+                    threatName: "MacOS.Unsigned.QuarantinedBinary",
+                    category: "Exécutable non signé",
+                    engine: "Security.framework",
+                    severity: .warning,
+                    sha256: sha256,
+                    fileSize: fileSize,
+                    matchedIndicators: ["Binaire Mach-O non signé", "Attribut com.apple.quarantine présent"],
+                    signatureStatus: sig,
+                    isQuarantinedAttribute: true,
+                    explanation: "Exécutable non signé téléchargé depuis Internet. Vérifiez sa provenance avant exécution."
                 )
             }
         }

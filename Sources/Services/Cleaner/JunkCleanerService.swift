@@ -26,6 +26,12 @@ final class JunkCleanerService {
         diskSummary = await DiskInfoService.fetchSummary(includeFolderBreakdown: false)
     }
 
+    func loadDiskBreakdownIfNeeded() async {
+        if diskSummary.folderBreakdown.isEmpty {
+            diskSummary = await DiskInfoService.fetchSummary(includeFolderBreakdown: true)
+        }
+    }
+
     func scanJunk() async {
         guard !isScanningJunk else { return }
         isScanningJunk = true

@@ -2,14 +2,44 @@ import Foundation
 
 enum PersistenceAuditor {
     static func auditAll(yaraEngine: YARAEngine) async -> [PersistenceEntry] {
-        await Task.detached(priority: .userInitiated) {
+        async let syncEntries = Task.detached(priority: .userInitiated) {
             var entries: [PersistenceEntry] = []
             entries.append(contentsOf: auditLaunchDirectories(yaraEngine: yaraEngine))
             entries.append(contentsOf: auditShellProfiles())
             entries.append(contentsOf: auditHostsFile())
             entries.append(contentsOf: auditBrowserExtensions())
-            return entries.sorted { $0.riskSeverity > $1.riskSeverity }
+            return entries
         }.value
+        async let cronEntries = auditCronJobs()
+        let combined = await syncEntries + cronEntries
+        return combined.sorted { $0.riskSeverity > $1.riskSeverity }
+    }
+
+    private static func auditCronJobs() async -> [PersistenceEntry] {
+        let result = await ShellRunner.run(executable: "/usr/bin/crontab", arguments: ["-l"], timeoutSeconds: 4)
+        guard result.exitCode == 0 else { return [] }
+        var entries: [PersistenceEntry] = []
+        for raw in result.stdout.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            let lower = line.lowercased()
+            let suspicious = lower.contains("curl ") || lower.contains("wget ") || lower.contains("base64")
+                || lower.contains("/tmp/") || lower.contains("osascript") || lower.contains("/dev/tcp")
+            entries.append(PersistenceEntry(
+                id: UUID(),
+                name: String(line.prefix(48)),
+                kind: .cron,
+                sourceURL: URL(fileURLWithPath: "/usr/bin/crontab"),
+                targetExecutable: line,
+                signatureStatus: .notApplicable,
+                riskSeverity: suspicious ? .critical : .info,
+                riskReason: suspicious
+                    ? "Tâche cron contenant une commande potentiellement dangereuse."
+                    : "Tâche cron planifiée : \(line)",
+                isEnabled: true
+            ))
+        }
+        return entries
     }
 
     private static func auditLaunchDirectories(yaraEngine: YARAEngine) -> [PersistenceEntry] {

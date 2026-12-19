@@ -19,7 +19,8 @@ final class SystemAnalystService {
         headline: "Analyse du système en cours…",
         explanation: "Collecte des premières mesures CPU, mémoire et batterie.",
         primaryCulpritName: nil,
-        primaryCulpritPID: nil
+        primaryCulpritPID: nil,
+        primaryCulpritBundleID: nil
     )
 
     private let cpuMonitor = CPUMonitor()
@@ -86,7 +87,8 @@ final class SystemAnalystService {
                 headline: "Surchauffe détectée (bridage thermique)",
                 explanation: "Le Mac réduit sa fréquence pour refroidir. \(topCPUGroup.map { "\($0.displayName) sollicite le plus le processeur (\(Formatting.percent($0.totalCPUPercent)))." } ?? "")",
                 primaryCulpritName: topCPUGroup?.displayName,
-                primaryCulpritPID: topCPUGroup?.primaryPID
+                primaryCulpritPID: topCPUGroup?.primaryPID,
+                primaryCulpritBundleID: topCPUGroup?.bundleIdentifier
             )
         }
 
@@ -98,7 +100,8 @@ final class SystemAnalystService {
                 headline: "Saturation mémoire & Swap élevé (\(Formatting.memoryBytes(memory.swapUsedBytes)))",
                 explanation: "La RAM est saturée et macOS utilise le SSD comme mémoire d'appoint. \(memName) occupe \(memSize).",
                 primaryCulpritName: topMemGroup?.displayName,
-                primaryCulpritPID: topMemGroup?.primaryPID
+                primaryCulpritPID: topMemGroup?.primaryPID,
+                primaryCulpritBundleID: topMemGroup?.bundleIdentifier
             )
         }
 
@@ -108,7 +111,8 @@ final class SystemAnalystService {
                 headline: "Forte charge processeur (\(Formatting.percent(cpu.totalUsagePercent)))",
                 explanation: "\(culprit.displayName) consomme \(Formatting.percent(culprit.totalCPUPercent)) de CPU (\(culprit.processCount) processus).",
                 primaryCulpritName: culprit.displayName,
-                primaryCulpritPID: culprit.primaryPID
+                primaryCulpritPID: culprit.primaryPID,
+                primaryCulpritBundleID: culprit.bundleIdentifier
             )
         }
 
@@ -118,7 +122,8 @@ final class SystemAnalystService {
                 headline: "Consommation batterie élevée (\(Formatting.watts(battery.powerWatts)))",
                 explanation: "\(culprit.displayName) tire fortement sur l'énergie en ce moment.",
                 primaryCulpritName: culprit.displayName,
-                primaryCulpritPID: culprit.primaryPID
+                primaryCulpritPID: culprit.primaryPID,
+                primaryCulpritBundleID: culprit.bundleIdentifier
             )
         }
 
@@ -128,7 +133,8 @@ final class SystemAnalystService {
                 headline: "Pression mémoire modérée",
                 explanation: "Swap utilisé : \(Formatting.memoryBytes(memory.swapUsedBytes)). \(topMemGroup.map { "\($0.displayName) est le plus gourmand (\(Formatting.memoryBytes($0.totalMemoryBytes)))." } ?? "")",
                 primaryCulpritName: topMemGroup?.displayName,
-                primaryCulpritPID: topMemGroup?.primaryPID
+                primaryCulpritPID: topMemGroup?.primaryPID,
+                primaryCulpritBundleID: topMemGroup?.bundleIdentifier
             )
         }
 
@@ -137,7 +143,8 @@ final class SystemAnalystService {
             headline: "Votre Mac fonctionne de façon fluide",
             explanation: "CPU à \(Formatting.percent(cpu.totalUsagePercent)), pression mémoire \(memory.pressure.rawValue.lowercased())\(battery.isPresent ? ", consommation \(Formatting.watts(battery.powerWatts))" : "").",
             primaryCulpritName: nil,
-            primaryCulpritPID: nil
+            primaryCulpritPID: nil,
+            primaryCulpritBundleID: nil
         )
     }
 }
